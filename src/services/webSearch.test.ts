@@ -1,11 +1,6 @@
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import '@/testEnv'
 
 import { describe, expect, test } from 'bun:test'
-
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'polka-web-'))
-process.env.BETTER_AUTH_SECRET = 'test-secret-for-web-search'
 
 const {
   parseSearchXml,

@@ -1,10 +1,6 @@
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import '@/testEnv'
 
 import { describe, expect, test } from 'bun:test'
-
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'polka-test-'))
 
 const { db } = await import('@/db')
 const { user } = await import('@/db/schema/auth')
@@ -110,7 +106,7 @@ describe('заявки', () => {
       guestName: 'Дима',
       ip: '1.1.1.2',
     })
-    expect(
+    await expect(
       createBorrowRequest({ token, bookId, guestName: 'Дима', ip: '1.1.1.2' }),
     ).rejects.toThrow('уже ждёт')
     const [pending] = await listPendingRequests(owner)
@@ -141,7 +137,7 @@ describe('заявки', () => {
       guestName: 'Гость-9',
       ip: '9.9.9.9',
     })
-    expect(
+    await expect(
       createBorrowRequest({
         token,
         bookId,
@@ -154,7 +150,7 @@ describe('заявки', () => {
 
 describe('полки друзей', () => {
   test('свою библиотеку сохранить нельзя, чужую — можно; поиск работает', async () => {
-    expect(saveShare(owner, token)).rejects.toThrow('ваша библиотека')
+    await expect(saveShare(owner, token)).rejects.toThrow('ваша библиотека')
 
     await saveShare(friend, token)
     await saveShare(friend, token) // идемпотентно
@@ -174,7 +170,7 @@ describe('полки друзей', () => {
     const [mine] = await listMyShares(owner)
     if (!mine) throw new Error('нет ссылки')
     await revokeShare(owner, mine.id)
-    expect(getShareView(token)).rejects.toThrow(AppError)
+    await expect(getShareView(token)).rejects.toThrow(AppError)
     expect(await listSavedShares(friend)).toHaveLength(0)
   })
 })

@@ -1,12 +1,8 @@
-import { mkdtempSync } from 'node:fs'
+import '@/testEnv'
+
 import { createServer } from 'node:net'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 
 import { afterAll, describe, expect, test } from 'bun:test'
-
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'polka-mail-'))
-process.env.BETTER_AUTH_SECRET = '0123456789012345678901234567890123'
 
 const { db } = await import('@/db')
 const { sql } = await import('drizzle-orm')

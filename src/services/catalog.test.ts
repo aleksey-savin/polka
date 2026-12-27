@@ -1,11 +1,6 @@
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import '@/testEnv'
 
 import { describe, expect, test } from 'bun:test'
-
-// Временная БД на прогон — задаётся ДО импорта db (см. dynamic import ниже).
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'polka-test-'))
 
 const { db } = await import('@/db')
 const { user } = await import('@/db/schema/auth')
@@ -174,8 +169,8 @@ describe('каталог: сквозной сценарий', () => {
 
   test('посторонний не видит ничего', async () => {
     expect((await listBooks(stranger, {})).rows).toHaveLength(0)
-    expect(requireBookAccess(stranger, bookId)).rejects.toThrow(AppError)
-    expect(getLibraryOverview(stranger, libraryId)).rejects.toThrow(
+    await expect(requireBookAccess(stranger, bookId)).rejects.toThrow(AppError)
+    await expect(getLibraryOverview(stranger, libraryId)).rejects.toThrow(
       'Нет доступа',
     )
   })

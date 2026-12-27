@@ -1,14 +1,9 @@
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import '@/testEnv'
 
 import { afterAll, describe, expect, test } from 'bun:test'
 
 import type { MetadataDraft } from './metadata/types'
 import type { SourceAdapter, SourceKey } from './find/types'
-
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'polka-airec-'))
-process.env.BETTER_AUTH_SECRET = 'test-secret-for-ai-recognize'
 
 const { db } = await import('@/db')
 const { user } = await import('@/db/schema/auth')
@@ -25,8 +20,6 @@ const {
   applyProposal,
   applyRecognition,
   backfillAiQueue,
-  cleanFoundTitle,
-  cleanPublisher,
   dismissRecognition,
   nextVariant,
   proposeForBook,
@@ -36,10 +29,7 @@ const {
   recognizeBook,
   rejectRecognition,
   revertRecognition,
-  looksTransliterated,
-  cleanAnnotation,
 } = await import('./aiRecognize')
-const { isbnOrigin } = await import('./isbnPrefix')
 const { ADAPTERS: REAL_ADAPTERS } = await import('./find/adapters')
 
 const ME = 'rec-user'
@@ -159,25 +149,6 @@ async function unrecognizedBook(isbn13: string) {
   return created.id
 }
 
-describe('издательство из номера', () => {
-  test('узнаётся по префиксу, без всяких запросов', () => {
-    expect(isbnOrigin('978-5-17-163695-1').publisher).toBe('АСТ')
-    expect(isbnOrigin('9785389215564').publisher).toBe('Азбука-Аттикус')
-    expect(isbnOrigin('5-7027-0234-6').publisher).toBe('Лексика')
-  })
-
-  test('незнакомый префикс не выдумывается', () => {
-    const origin = isbnOrigin('978-5-99999-999-9')
-    expect(origin.publisher).toBeNull()
-    expect(origin.country).toBe('Россия')
-  })
-
-  test('иностранный номер не трогаем', () => {
-    expect(isbnOrigin('978-0-14-118776-1').publisher).toBeNull()
-    expect(isbnOrigin('').publisher).toBeNull()
-  })
-})
-
 describe('ответ модели', () => {
   test('вытаскивается из обрамлённого текста', () => {
     const guess = parseGuess(
@@ -288,13 +259,19 @@ describe('разбор нераспознанного', () => {
       verdict: 'unknown',
       via: 'model',
     })
-    await db.insert(sourceSetting).values({ id: 'default', webEnabled: true })
+    // одна строка настроек на всё приложение: возвращаем как было
+    const [saved] = await db.select().from(sourceSetting)
+    try {
+      await db.delete(sourceSetting)
+      await db.insert(sourceSetting).values({ id: 'default', webEnabled: true })
 
-    const result = await recognizeBook(ME, id, { adapters: ADAPTERS() })
-    // прошлогодний отказ не отдали из кэша, а прошли цепочку заново
-    expect(result.cached).toBe(false)
-
-    await db.delete(sourceSetting)
+      const result = await recognizeBook(ME, id, { adapters: ADAPTERS() })
+      // прошлогодний отказ не отдали из кэша, а прошли цепочку заново
+      expect(result.cached).toBe(false)
+    } finally {
+      await db.delete(sourceSetting)
+      if (saved) await db.insert(sourceSetting).values(saved)
+    }
   })
 
   test('повторный разбор того же номера модель не тревожит', async () => {
@@ -308,23 +285,29 @@ describe('разбор нераспознанного', () => {
 
 describe('решение человека', () => {
   test('«не то» оставляет книгу в списке и не предлагает то же снова', async () => {
-    const isbn = '9785042222221'
-    const [target] = await db
-      .select()
-      .from(book)
-      .where(eq(book.isbn13, isbn))
-      .limit(1)
-    const id = target?.id ?? (await unrecognizedBook('9785044444447'))
+    // книгу заводим здесь же: раньше тест искал чужую, созданную ниже по файлу,
+    // не находил её и молча не проверял ничего
+    const isbn = '9785042888885'
+    const id = await unrecognizedBook(isbn)
+    webFound({ title: 'Не та книга', authors: 'Никто', year: 2019 })
+    const found = await recognizeBook(ME, id, { adapters: ADAPTERS() })
+    expect(found.guess.title).toBe('Не та книга')
 
     await dismissRecognition(ME, id)
+
+    // находка помечена негодной: второй раз её как готовый ответ не предложат
     const [guess] = await db
       .select()
       .from(aiIsbnGuess)
       .where(eq(aiIsbnGuess.isbn13, isbn))
-    if (guess) {
-      expect(guess.verdict).toBe('unknown')
-      expect(guess.title).toBeNull()
-    }
+    expect(guess).toBeDefined()
+    expect(guess?.verdict).toBe('unknown')
+    expect(guess?.title).toBeNull()
+
+    // а сама книга осталась нераспознанной — из списка она не пропала
+    const [row] = await db.select().from(book).where(eq(book.id, id))
+    expect(row?.unrecognized).toBe(true)
+    expect(row?.title).toBe(isbn)
   })
 
   test('«заменить» правит и название, «заполнить» — только пустое', async () => {
@@ -752,44 +735,6 @@ describe('модерация и эталон', () => {
   })
 })
 
-describe('чистка названий', () => {
-  test('магазинный мусор снимается', () => {
-    expect(cleanFoundTitle('Читаем, пишем, говорим по-японски.')).toBe(
-      'Читаем, пишем, говорим по-японски',
-    )
-    expect(cleanFoundTitle('Взгляд назад (мягкая обложка)')).toBe(
-      'Взгляд назад',
-    )
-    expect(cleanFoundTitle('Книга (ISBN 978-5-04-117324-9)')).toBe('Книга')
-    expect(cleanFoundTitle('Тайна (твёрдый переплёт).')).toBe('Тайна')
-  })
-
-  test('честные скобки и многоточие не трогаются', () => {
-    expect(cleanFoundTitle('Пикник на обочине (сборник)')).toBe(
-      'Пикник на обочине (сборник)',
-    )
-    expect(cleanFoundTitle('А зори здесь тихие...')).toBe(
-      'А зори здесь тихие...',
-    )
-  })
-})
-
-describe('чистка издательства', () => {
-  test('кавычки и форма собственности снимаются', () => {
-    expect(cleanPublisher('"Манн, Иванов и Фербер"')).toBe(
-      'Манн, Иванов и Фербер',
-    )
-    expect(cleanPublisher('«Азбука»')).toBe('Азбука')
-    expect(cleanPublisher('ООО Эксмо')).toBe('Эксмо')
-  })
-
-  test('нормальное название не портится', () => {
-    expect(cleanPublisher('Альпина нон-фикшн')).toBe('Альпина нон-фикшн')
-    expect(cleanPublisher(null)).toBeNull()
-    expect(cleanPublisher('  ')).toBeNull()
-  })
-})
-
 describe('находки ИИ в очереди модерации', () => {
   test('применённая находка попадает в общую очередь с меткой', async () => {
     const isbn = '9785171111113'
@@ -817,24 +762,6 @@ describe('находки ИИ в очереди модерации', () => {
 })
 
 describe('транслит из каталога', () => {
-  test('латиница у постсоветского номера — транслит, у зарубежного — нет', () => {
-    // как Google Books записывает русские издания
-    expect(
-      looksTransliterated('9789859051586', 'Deti-bilingvy', 'Barbara'),
-    ).toBe(true)
-    expect(looksTransliterated('9785171636951', 'Iskusstvo voyny', null)).toBe(
-      true,
-    )
-    // кириллица в любом поле — уже не транслит
-    expect(looksTransliterated('9785171636951', 'Дети-билингвы', null)).toBe(
-      false,
-    )
-    // настоящее английское издание не трогаем
-    expect(looksTransliterated('9780262033848', 'Introduction', 'Cormen')).toBe(
-      false,
-    )
-  })
-
   test('на транслите цепочка не останавливается, но находку не теряет', async () => {
     const isbn = '9789859051586'
     await db.insert(refBook).values({
@@ -906,22 +833,5 @@ describe('обновление данных карточки', () => {
     // нечего применять — но и тупика нет: шторка покажет «искать дальше»
     expect(proposal?.suggestionId).toBeNull()
     expect(proposal?.title).toBe('Тень горы')
-  })
-})
-
-describe('аннотация со страницы', () => {
-  test('карточка товара за аннотацию не сходит', () => {
-    expect(
-      cleanAnnotation(
-        'Купить книгу «Дети-билингвы» в интернет-магазине, цена 790 ₽, доставка по России за 2 дня, отзывы покупателей.',
-      ),
-    ).toBeNull()
-    // слишком короткое — это подпись, а не описание
-    expect(cleanAnnotation('Книга о детях.')).toBeNull()
-    const real =
-      'Барбара Абделила-Боэр рассказывает, как растить ребёнка в двух языках: ' +
-      'что происходит с речью в первые годы, почему дети отказываются говорить ' +
-      'на «домашнем» языке и что делать родителям.'
-    expect(cleanAnnotation(real)).toBe(real)
   })
 })

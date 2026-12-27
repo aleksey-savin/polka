@@ -1,17 +1,13 @@
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import '@/testEnv'
 
 import { describe, expect, test } from 'bun:test'
-
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'polka-moder-'))
 
 const { db } = await import('@/db')
 const { user } = await import('@/db/schema/auth')
 const { moderationItem } = await import('@/db/schema/moderation')
 const { userAccount } = await import('@/db/schema/moderation')
 const { share } = await import('@/db/schema/circulation')
-const { eq } = await import('drizzle-orm')
+const { asc, eq } = await import('drizzle-orm')
 const { createLibrary } = await import('./libraries')
 const { createShelf } = await import('./shelves')
 const { createBook } = await import('./books')
@@ -45,35 +41,57 @@ async function makeUser(id: string, name: string, createdAt: Date) {
   })
 }
 
-// порядок регистрации важен: админом становится первый
+// Порядок регистрации важен: админом становится первый. Даты в прошлом — чтобы
+// эти трое были самыми ранними в общей базе прогона (остальные файлы заводят
+// пользователей текущим временем).
 await makeUser('u-first', 'Алексей', new Date('2026-01-01'))
 await makeUser('u-second', 'Оля', new Date('2026-02-01'))
 await makeUser('u-third', 'Пётр', new Date('2026-03-01'))
 
+// Актёр остальных проверок. Раньше админку выдавал первый тест — и весь файл
+// зависел от того, что он отработал и что его правки никто не откатил.
+await db.insert(userAccount).values({ userId: 'u-first', role: 'admin' })
+
 describe('роли', () => {
   test('первый зарегистрированный становится админом', async () => {
-    // прогон общий на все файлы: чужой админ из соседнего теста заставил бы
-    // ensureFirstAdmin промолчать, и проверка стала бы зависеть от порядка
-    await db.delete(userAccount)
-    await ensureFirstAdmin()
-    expect((await accountOf('u-first')).role).toBe('admin')
-    expect((await accountOf('u-second')).role).toBe('user')
+    // `ensureFirstAdmin` смотрит на всю базу: молчит, если админ уже есть, и
+    // выбирает самого раннего пользователя. База у прогона одна (см.
+    // `@/testEnv`), поэтому таблицу ролей снимаем целиком — и возвращаем как
+    // было, чтобы соседние файлы не потеряли своих админов.
+    const snapshot = await db.select().from(userAccount)
+    // если проверка вдруг сломается, пусть скажет почему, а не «роль не та»
+    const [earliest] = await db
+      .select({ id: user.id })
+      .from(user)
+      .orderBy(asc(user.createdAt))
+      .limit(1)
+    expect(earliest?.id).toBe('u-first')
 
-    // повторный прогон ничего не переназначает
-    await setRole('u-first', 'u-second', 'admin')
-    await ensureFirstAdmin()
-    expect((await accountOf('u-second')).role).toBe('admin')
+    try {
+      await db.delete(userAccount)
+      await ensureFirstAdmin()
+      expect((await accountOf('u-first')).role).toBe('admin')
+      expect((await accountOf('u-second')).role).toBe('user')
+
+      // повторный прогон ничего не переназначает
+      await setRole('u-first', 'u-second', 'admin')
+      await ensureFirstAdmin()
+      expect((await accountOf('u-second')).role).toBe('admin')
+    } finally {
+      await db.delete(userAccount)
+      if (snapshot.length > 0) await db.insert(userAccount).values(snapshot)
+    }
   })
 
   test('обычный пользователь не лезет в очередь', async () => {
-    expect(listQueue('u-third', 'pending')).rejects.toThrow(
+    await expect(listQueue('u-third', 'pending')).rejects.toThrow(
       'Нужны права модератора',
     )
-    expect(listUsers('u-third')).rejects.toThrow('Нужны права админа')
+    await expect(listUsers('u-third')).rejects.toThrow('Нужны права админа')
   })
 
   test('админ не может разжаловать сам себя', async () => {
-    expect(setRole('u-first', 'u-first', 'user')).rejects.toThrow(
+    await expect(setRole('u-first', 'u-first', 'user')).rejects.toThrow(
       'Нельзя снять админку с самого себя',
     )
   })
@@ -112,9 +130,9 @@ describe('очередь и санкции', () => {
     expect(item?.reports[0]?.reason).toBe('Реклама и спам')
 
     // снятие без причины не проходит
-    expect(resolve('u-first', item!.id, 'removed', '   ')).rejects.toThrow(
-      'Укажите причину',
-    )
+    await expect(
+      resolve('u-first', item!.id, 'removed', '   '),
+    ).rejects.toThrow('Укажите причину')
 
     await resolve('u-first', item!.id, 'removed', 'Реклама и спам')
     const [after] = await db
@@ -128,7 +146,7 @@ describe('очередь и санкции', () => {
     const library = await createLibrary('u-third', { name: 'Дача' })
     await setPublishBan('u-first', 'u-third', true, 'повторная реклама')
 
-    expect(
+    await expect(
       createShare('u-third', { scope: 'library', libraryId: library.id }),
     ).rejects.toThrow('Публикация запрещена: повторная реклама')
 
@@ -145,7 +163,7 @@ describe('очередь и санкции', () => {
     const account = await accountOf('u-third')
     expect(account).toMatchObject({ blocked: true, blockedReason: 'нарушения' })
 
-    expect(setBlocked('u-first', 'u-first', true, 'ой')).rejects.toThrow(
+    await expect(setBlocked('u-first', 'u-first', true, 'ой')).rejects.toThrow(
       'Нельзя заблокировать самого себя',
     )
     await setBlocked('u-first', 'u-third', false, null)
@@ -431,30 +449,6 @@ describe('полное издание в эталоне', () => {
   })
 })
 
-describe('источники книг', () => {
-  test('порядок меняется, эталон остаётся первым', async () => {
-    const { moveSource, sourceStates } = await import('./bookSources')
-    const before = (await sourceStates()).map((s) => s.key)
-    expect(before[0]).toBe('reference')
-
-    // FantLab вниз — Google поднимается на его место
-    await moveSource('u-first', 'fantlab', 'down')
-    const after = (await sourceStates()).map((s) => s.key)
-    expect(after[0]).toBe('reference')
-    expect(after[1]).toBe('google')
-    expect(after[2]).toBe('fantlab')
-
-    // эталон подвинуть нельзя
-    await moveSource('u-first', 'reference', 'down')
-    expect((await sourceStates())[0]?.key).toBe('reference')
-  })
-
-  test('выключенный источник выпадает из цепочки', async () => {
-    const { activeOrder, setEnabled } = await import('./bookSources')
-    await setEnabled('u-first', 'openlibrary', false)
-    expect(await activeOrder()).not.toContain('openlibrary')
-
-    await setEnabled('u-first', 'openlibrary', true)
-    expect(await activeOrder()).toContain('openlibrary')
-  })
-})
+// Порядок и включённость источников проверяются в `find/chain.test.ts`: это
+// цепочка поиска, а не модерация. Здесь блок жил с M30 и вдобавок оставлял
+// перестановки в общей на весь прогон таблице `book_source`.

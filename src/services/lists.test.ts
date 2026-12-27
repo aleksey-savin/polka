@@ -1,10 +1,6 @@
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import '@/testEnv'
 
 import { describe, expect, test } from 'bun:test'
-
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'polka-lists-'))
 
 const { db } = await import('@/db')
 const { user } = await import('@/db/schema/auth')
@@ -103,7 +99,7 @@ describe('вишлисты и подборки', () => {
 
   test('чужой список не открывается', async () => {
     const { id } = await createList(ALEX, { kind: 'wishlist', title: 'Личное' })
-    expect(getList(OLYA, id)).rejects.toThrow('Список чужой')
+    await expect(getList(OLYA, id)).rejects.toThrow('Список чужой')
   })
 
   test('бронь подарка: гостям видно, владельцу — нет', async () => {

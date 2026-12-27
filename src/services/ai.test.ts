@@ -1,11 +1,6 @@
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import '@/testEnv'
 
 import { afterAll, describe, expect, test } from 'bun:test'
-
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'polka-ai-'))
-process.env.BETTER_AUTH_SECRET = 'test-secret-for-ai'
 
 const { db } = await import('@/db')
 const { user } = await import('@/db/schema/auth')
@@ -86,7 +81,9 @@ describe('подключение ИИ', () => {
 
   test('запросы считаются по человеку и упираются в лимит', async () => {
     await settings({ dailyLimit: 2 })
-    await db.delete((await import('@/db/schema/moderation')).aiUsage)
+    // база у прогона одна (см. `@/testEnv`) — сбрасываем расход только себе
+    const { aiUsage } = await import('@/db/schema/moderation')
+    await db.delete(aiUsage).where(eq(aiUsage.userId, ME))
 
     await ask(ME, 'раз')
     expect((await usageToday(ME)).left).toBe(1)
@@ -117,12 +114,20 @@ describe('подключение ИИ', () => {
   })
 
   test('без ключа и модели подключение не считается настроенным', async () => {
-    await db.delete(aiSetting)
-    const view = await getAiSettings()
-    expect(view.configured).toBe(false)
-    expect(view.hasKey).toBe(false)
-    expect(view.provider).toBe('yandex')
-    expect(view.dailyLimit).toBe(30)
-    await expect(ask(ME, 'привет')).rejects.toThrow(/выключен/i)
+    // одна строка настроек на всё приложение: снимаем и кладём обратно,
+    // иначе следующий файл получит выключённый ИИ вместо своего
+    const [saved] = await db.select().from(aiSetting)
+    try {
+      await db.delete(aiSetting)
+      const view = await getAiSettings()
+      expect(view.configured).toBe(false)
+      expect(view.hasKey).toBe(false)
+      expect(view.provider).toBe('yandex')
+      expect(view.dailyLimit).toBe(30)
+      await expect(ask(ME, 'привет')).rejects.toThrow(/выключен/i)
+    } finally {
+      await db.delete(aiSetting)
+      if (saved) await db.insert(aiSetting).values(saved)
+    }
   })
 })

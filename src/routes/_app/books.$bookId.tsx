@@ -1071,45 +1071,51 @@ function BookCardPage() {
           <DrawerHeader>
             <DrawerTitle>Обложка</DrawerTitle>
           </DrawerHeader>
-          {book.coverPath ? (
-            <img
-              src={`/api/covers/${book.id}?v=${book.coverPath}`}
-              alt={`Обложка: ${book.title}`}
-              className="mx-auto max-h-[60vh] w-auto rounded-md shadow-md"
-            />
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              У книги пока нет обложки — загрузите фото или скан.
-            </p>
-          )}
-          {covers !== null && (
-            <div className="mt-3 grid grid-cols-3 gap-2">
-              {covers.length === 0 ? (
-                <p className="col-span-3 text-[13px] text-muted-foreground">
-                  Картинок не нашлось — загрузите файл.
-                </p>
-              ) : (
-                covers.map((url) => (
-                  <button
-                    key={url}
-                    type="button"
-                    className={`overflow-hidden rounded-[5px] ${
-                      pickedCover === url
-                        ? 'ring-2 ring-primary ring-offset-2'
-                        : ''
-                    }`}
-                    onClick={() => setPickedCover(url)}
-                  >
-                    <img
-                      src={url}
-                      alt=""
-                      className="aspect-[7/10] w-full object-cover"
-                    />
-                  </button>
-                ))
-              )}
-            </div>
-          )}
+          {/* Скроллящийся блок обязателен (гайдлайн): обложка занимает до 60vh,
+              под ней сетка найденных картинок — без него содержимое перерастает
+              шторку и до кнопок внизу не дотянуться. Отступы не задваиваем:
+              p-4 уже на DrawerContent */}
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {book.coverPath ? (
+              <img
+                src={`/api/covers/${book.id}?v=${book.coverPath}`}
+                alt={`Обложка: ${book.title}`}
+                className="mx-auto max-h-[60vh] w-auto rounded-md shadow-md"
+              />
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                У книги пока нет обложки — загрузите фото или скан.
+              </p>
+            )}
+            {covers !== null && (
+              <div className="mt-3 grid grid-cols-3 gap-2">
+                {covers.length === 0 ? (
+                  <p className="col-span-3 text-[13px] text-muted-foreground">
+                    Картинок не нашлось — загрузите файл.
+                  </p>
+                ) : (
+                  covers.map((url) => (
+                    <button
+                      key={url}
+                      type="button"
+                      className={`overflow-hidden rounded-[5px] ${
+                        pickedCover === url
+                          ? 'ring-2 ring-primary ring-offset-2'
+                          : ''
+                      }`}
+                      onClick={() => setPickedCover(url)}
+                    >
+                      <img
+                        src={url}
+                        alt=""
+                        className="aspect-[7/10] w-full object-cover"
+                      />
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
           <DrawerFooter className="gap-2">
             {pickedCover && (
               <Button

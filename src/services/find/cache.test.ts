@@ -1,12 +1,7 @@
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import '@/testEnv'
 
 import { describe, expect, test } from 'bun:test'
 import type { FindResult } from './types'
-
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'polka-findcache-'))
-process.env.BETTER_AUTH_SECRET = 'test-secret-for-find-cache'
 
 const { chainFingerprint, readCache, writeCache } = await import('./cache')
 

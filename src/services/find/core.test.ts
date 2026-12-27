@@ -1,13 +1,8 @@
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import '@/testEnv'
 
-import { beforeEach, describe, expect, test } from 'bun:test'
+import { afterAll, beforeEach, describe, expect, test } from 'bun:test'
 
 import type { Finding, SourceAdapter, SourceKey } from './types'
-
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'polka-findcore-'))
-process.env.BETTER_AUTH_SECRET = 'test-secret-for-find-core'
 
 const { db } = await import('@/db')
 const { user } = await import('@/db/schema/auth')
@@ -17,7 +12,7 @@ const { findEdition } = await import('./core')
 const { QUICK_BUDGET_MS } = await import('./types')
 const { setEnabled, moveSource } = await import('@/services/bookSources')
 const { looksTransliterated } = await import('./clean')
-const { eq } = await import('drizzle-orm')
+const { eq, inArray } = await import('drizzle-orm')
 
 const ME = 'core-user'
 await db.insert(user).values({
@@ -31,6 +26,8 @@ await db.insert(user).values({
 await db.insert(userAccount).values({ userId: ME, role: 'admin' })
 
 const ISBN = '9785171636951'
+/** Номера, которые встречаются в этом файле: по ним чистим общий кэш. */
+const MY_ISBNS = [ISBN, '9785171636968', '9785171636975']
 /** Кто из подставных источников был спрошен в этом прогоне. */
 let asked: Array<SourceKey> = []
 
@@ -75,10 +72,18 @@ const registry = (
   ...over,
 })
 
+// База у прогона одна (см. `@/testEnv`): кэш чистим только по своим номерам,
+// иначе соседний файл лишится записей, которые сам же и положил. Настройки
+// источников владельца не имеют — пустая таблица и есть «по умолчанию», так что
+// её сбрасываем целиком, но и за собой прибираем в `afterAll`.
 beforeEach(async () => {
   asked = []
   await db.delete(bookSource)
-  await db.delete(lookupCache)
+  await db.delete(lookupCache).where(inArray(lookupCache.isbn13, MY_ISBNS))
+})
+afterAll(async () => {
+  await db.delete(bookSource)
+  await db.delete(lookupCache).where(inArray(lookupCache.isbn13, MY_ISBNS))
 })
 
 describe('ядро поиска', () => {
@@ -150,21 +155,13 @@ describe('ядро поиска', () => {
     })
     expect(result.truncated).toBe(true)
     expect(asked).not.toContain('web')
-  })
-
-  test('оборванная цепочка помечает не дошедшие ступени', async () => {
-    const silent = registry({
-      fantlab: answering('fantlab', null),
-      google: answering('google', null),
-    })
-    const result = await findEdition(ME, ISBN, {
-      budgetMs: 1,
-      adapters: silent,
-    })
+    // и человек видит, что до них просто не дошли
     expect(result.probes.some((p) => p.outcome === 'не успели')).toBe(true)
   })
 
-  test('оборванная цепочка не кэшируется', async () => {
+  // имя отличается от юнита в `cache.test.ts` намеренно: там проверяется
+  // `writeCache`, здесь — что второй заход и правда идёт заново, через ядро
+  test('после обрыва второй заход снова опрашивает источники', async () => {
     const silent = registry({
       fantlab: answering('fantlab', null),
       google: answering('google', null),

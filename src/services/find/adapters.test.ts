@@ -1,12 +1,6 @@
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import '@/testEnv'
 
 import { describe, expect, test } from 'bun:test'
-
-// адаптеры тянут @/db через reference: временная база нужна до импорта
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'polka-adapters-'))
-process.env.BETTER_AUTH_SECRET = 'test-secret-for-adapters-module'
 
 const { ADAPTERS, looksLikeCover, parseGuessDrafts } =
   await import('./adapters')

@@ -1,10 +1,6 @@
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import '@/testEnv'
 
 import { describe, expect, test } from 'bun:test'
-
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'polka-test-'))
 
 const { coverAbsolutePath, saveCover } = await import('./covers')
 const { AppError } = await import('./errors')
@@ -27,8 +23,8 @@ describe('covers', () => {
     expect(Bun.file(abs).size).toBeGreaterThan(0)
   })
 
-  test('битые данные — понятная ошибка', () => {
-    expect(
+  test('битые данные — понятная ошибка', async () => {
+    await expect(
       saveCover('bad', new TextEncoder().encode('не картинка').buffer),
     ).rejects.toThrow('JPEG, PNG и WebP')
   })

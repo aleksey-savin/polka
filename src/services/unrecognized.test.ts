@@ -1,10 +1,6 @@
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import '@/testEnv'
 
 import { describe, expect, test } from 'bun:test'
-
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'polka-unrec-'))
 
 const { db } = await import('@/db')
 const { user } = await import('@/db/schema/auth')
@@ -77,22 +73,48 @@ describe('нераспознанные книги', () => {
   })
 
   test('без названия и без ISBN сохранить нельзя', async () => {
-    expect(
+    await expect(
       createBook(ALEX, { title: '', libraryId: library.id }),
     ).rejects.toThrow('Нужно название книги или ISBN')
   })
 
-  test('одного ISBN достаточно — книга помечается как нераспознанная', async () => {
+  test.each([
+    // флаг не прислали вовсе — так делает форма
+    ['без флага', undefined, '9785041739263'],
+    // прислали `false` — так делал клиент, и книга когда-то терялась
+    ['с флагом false', false, '9785001007302'],
+  ])(
+    'пустое название — книга нераспознана (%s)',
+    async (_case, flag, isbn13) => {
+      // решает пустое название, а не флаг: в `createBook` условие
+      // `!title.trim() || (unrecognized ?? false)` коротит на левой части
+      const created = await createBook(ALEX, {
+        title: '',
+        isbn13,
+        libraryId: library.id,
+        unrecognized: flag,
+      })
+      const [row] = await db.select().from(book).where(eq(book.id, created.id))
+      expect(row?.unrecognized).toBe(true)
+      // названием служит сам номер, чтобы строка не выглядела пустой
+      expect(row?.title).toBe(isbn13)
+      expect(
+        (await listUnrecognized(ALEX)).some((r) => r.id === created.id),
+      ).toBe(true)
+    },
+  )
+
+  test('название есть, а флаг прислали — верим флагу', async () => {
+    // болванка из сканера: названием служит номер, но это не настоящее имя
+    const isbn13 = '9785171123048'
     const created = await createBook(ALEX, {
-      title: '',
-      isbn13: '9785041739263',
+      title: isbn13,
+      isbn13,
       libraryId: library.id,
+      unrecognized: true,
     })
-    const card = await getBookCard(ALEX, created.id)
-    expect(card.title).toBe('9785041739263')
-    expect(
-      (await listUnrecognized(ALEX)).some((r) => r.id === created.id),
-    ).toBe(true)
+    const [row] = await db.select().from(book).where(eq(book.id, created.id))
+    expect(row?.unrecognized).toBe(true)
   })
 })
 
@@ -115,24 +137,5 @@ describe('форма: куда положить', () => {
     expect(card.status).toBe('wishlist')
     expect(card.libraryId).toBeNull()
     expect(card.lists.map((l) => l.id)).toContain(listId)
-  })
-})
-
-describe('сохранение без названия', () => {
-  test('скан по одному ISBN попадает в «Не распознано»', async () => {
-    const created = await createBook(ALEX, {
-      title: '',
-      isbn13: '9785001007302',
-      libraryId: library.id,
-      // клиент раньше присылал именно так — и книга терялась
-      unrecognized: false,
-    })
-    const [row] = await db.select().from(book).where(eq(book.id, created.id))
-    expect(row?.unrecognized).toBe(true)
-    // названием служит сам номер, чтобы строка не выглядела пустой
-    expect(row?.title).toBe('9785001007302')
-
-    const list = await listUnrecognized(ALEX)
-    expect(list.some((r) => r.id === created.id)).toBe(true)
   })
 })

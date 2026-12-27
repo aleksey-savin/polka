@@ -1,3 +1,5 @@
+import '@/testEnv'
+
 import { describe, expect, test } from 'bun:test'
 
 import flEditionExtended from './__fixtures__/fantlab-edition-extended-118084.json'

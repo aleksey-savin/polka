@@ -1,10 +1,6 @@
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import '@/testEnv'
 
 import { describe, expect, test } from 'bun:test'
-
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'polka-test-'))
 
 const { db } = await import('@/db')
 const { user } = await import('@/db/schema/auth')
@@ -55,13 +51,13 @@ describe('выдачи', () => {
     expect(active.get(bookId)?.borrowerName).toBe('Маша')
     expect(active.get(bookId)?.overdue).toBe(false)
 
-    expect(lendBook(spouse, bookId, { borrowerName: 'Дима' })).rejects.toThrow(
-      'уже на руках',
-    )
+    await expect(
+      lendBook(spouse, bookId, { borrowerName: 'Дима' }),
+    ).rejects.toThrow('уже на руках')
   })
 
-  test('подарить, пока на руках, нельзя', () => {
-    expect(giftBook(owner, bookId, 'Мама')).rejects.toThrow('на руках')
+  test('подарить, пока на руках, нельзя', async () => {
+    await expect(giftBook(owner, bookId, 'Мама')).rejects.toThrow('на руках')
   })
 
   test('возврат → история; можно выдать снова', async () => {
@@ -143,8 +139,8 @@ describe('личный слой', () => {
     expect(forSpouse[0]?.rating).toBe(4)
   })
 
-  test('оценка вне 1–5 отклоняется', () => {
-    expect(upsertPersonal(owner, bookId, { rating: 6 })).rejects.toThrow(
+  test('оценка вне 1–5 отклоняется', async () => {
+    await expect(upsertPersonal(owner, bookId, { rating: 6 })).rejects.toThrow(
       AppError,
     )
   })

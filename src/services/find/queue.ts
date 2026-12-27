@@ -19,7 +19,8 @@ import type { FindOptions } from './types'
  */
 
 const TICK_MS = 30_000
-const MAX_ATTEMPTS = 3
+/** Сколько раз пробуем задачу, прежде чем признать её провальной. */
+export const MAX_ATTEMPTS = 3
 
 export async function enqueueFind(
   bookId: string,

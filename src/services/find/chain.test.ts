@@ -1,12 +1,7 @@
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import '@/testEnv'
 
-import { beforeEach, describe, expect, test } from 'bun:test'
+import { afterAll, beforeEach, describe, expect, test } from 'bun:test'
 import type { SourceAdapter, SourceKey } from './types'
-
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'polka-chain-'))
-process.env.BETTER_AUTH_SECRET = 'test-secret-for-chain'
 
 const { db } = await import('@/db')
 const { user } = await import('@/db/schema/auth')
@@ -47,7 +42,13 @@ const keysOf = async () =>
     .filter((step) => step.enabled)
     .map((step) => step.adapter.key)
 
+// Настройки источников — одна глобальная строка на ключ, владельца у неё нет.
+// Пустая таблица и есть «по умолчанию», поэтому сбрасываем её и до, и после:
+// база у прогона одна (см. `@/testEnv`), и свои перестановки соседям не дарим.
 beforeEach(async () => {
+  await db.delete(bookSource)
+})
+afterAll(async () => {
   await db.delete(bookSource)
 })
 
@@ -81,9 +82,25 @@ describe('цепочка из настроек', () => {
     expect(keys.indexOf('google')).toBeLessThan(keys.indexOf('fantlab'))
   })
 
+  test('вниз двигается так же, как вверх', async () => {
+    await moveSource(ME, 'fantlab', 'down')
+    expect(await keysOf()).toEqual([
+      'reference',
+      'google',
+      'fantlab',
+      'openlibrary',
+      'web',
+    ])
+  })
+
   test('эталон всегда первый и не выключается', async () => {
     await setEnabled(ME, 'reference', false)
     const keys = await keysOf()
     expect(keys[0]).toBe('reference')
+  })
+
+  test('эталон не сдвинуть с первого места', async () => {
+    await moveSource(ME, 'reference', 'down')
+    expect((await keysOf())[0]).toBe('reference')
   })
 })
